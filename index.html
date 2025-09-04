@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sword vs. Balls (Final Version)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Orbitron', sans-serif;
+            overflow: hidden; /* Prevent scrollbars */
+        }
+        canvas {
+            background-color: #0d0d0d;
+            border-radius: 50%;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.5), inset 0 0 20px rgba(0, 255, 255, 0.2);
+            border: 2px solid rgba(0, 255, 255, 0.7);
+        }
+        #graphCanvas {
+             background-color: #1a1a1a;
+             border-radius: 1rem;
+             border: 1px solid #333;
+        }
+        .btn-glow {
+            box-shadow: 0 0 5px #0ff, 0 0 10px #0ff, 0 0 15px #0ff;
+        }
+        /* Style for the range slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]:focus {
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #00FFFF;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 5px #0ff, 0 0 10px #0ff;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #005f5f;
+            border-radius: 5px;
+        }
+         input[type=range]:disabled::-webkit-slider-thumb {
+            background: #555;
+            box-shadow: none;
+        }
+        input[type=range]:disabled::-webkit-slider-runnable-track {
+            background: #222;
+        }
+
+    </style>
+</head>
+<body class="bg-black text-cyan-300 flex flex-col items-center justify-center min-h-screen p-4 space-y-4">
+
+    <div id="ui-container" class="w-full max-w-3xl flex flex-col sm:flex-row justify-between items-center gap-4 px-4">
+        <h1 class="text-xl md:text-2xl font-bold text-white tracking-widest">SWORD vs. BALLS</h1>
+        <div class="text-center">
+            <h2 class="text-xl sm:text-2xl font-bold text-white" id="ball-count">Balls: 1</h2>
+            <p id="timer" class="text-sm text-cyan-400">Time: 0s</p>
+        </div>
+        <div class="flex flex-col items-center">
+            <label for="sword-length-slider" class="text-xs text-cyan-400 mb-1">SWORD LENGTH</label>
+            <input type="range" id="sword-length-slider" min="0.2" max="1.5" step="0.1" value="1.0" class="w-32">
+        </div>
+        <button id="restart-button" class="bg-cyan-500 text-black font-bold py-2 px-6 rounded-lg transition-all duration-300 hover:bg-white hover:text-cyan-500 btn-glow">
+            Start Game
+        </button>
+    </div>
+
+    <div class="w-full flex flex-col lg:flex-row items-center justify-center gap-4">
+        <div id="game-container" class="relative">
+            <canvas id="gameCanvas"></canvas>
+            <div id="message-box" class="absolute inset-0 flex items-center justify-center text-white text-4xl font-bold bg-black bg-opacity-70 rounded-full hidden">
+                GAME OVER
+            </div>
+        </div>
+        <canvas id="graphCanvas" class="w-full max-w-md h-64 lg:h-auto lg:w-80"></canvas>
+    </div>
+
+    <script>
+        // --- Canvas and Context Setup ---
+        const gameCanvas = document.getElementById('gameCanvas');
+        const gameCtx = gameCanvas.getContext('2d');
+        const graphCanvas = document.getElementById('graphCanvas');
+        const graphCtx = graphCanvas.getContext('2d');
+
+        // --- UI Elements ---
+        const ballCountElement = document.getElementById('ball-count');
+        const timerElement = document.getElementById('timer');
+        const restartButton = document.getElementById('restart-button');
+        const messageBox = document.getElementById('message-box');
+        const swordLengthSlider = document.getElementById('sword-length-slider');
+
+        // --- Game State Variables ---
+        let circle, sword, balls;
+        let graphData = [];
+        let maxGraphCount = 1;
+        let maxGraphTime = 1;
+        let animationFrameId;
+        let gameActive = false;
+        let startTime;
+
+        // --- Color Palette ---
+        const BALL_COLORS = ['#FF3366', '#33FF99', '#3399FF', '#FFCC33', '#CC33FF', '#33FFFF'];
+
+        // --- Game Object Classes ---
+        class Circle {
+            constructor(x, y, radius) {
+                this.x = x; this.y = y; this.radius = radius;
+            }
+            draw() {
+                gameCtx.strokeStyle = 'rgba(0, 255, 255, 0.7)';
+                gameCtx.lineWidth = 4;
+                gameCtx.beginPath();
+                gameCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                gameCtx.stroke();
+            }
+        }
+
+        class Sword {
+            constructor(x, y, length, velocity, initialRotationalSpeed) {
+                this.x = x; this.y = y;
+                this.dx = velocity.dx; this.dy = velocity.dy;
+                this.length = length;
+                this.angle = Math.random() * Math.PI * 2;
+                this.rotationalSpeed = initialRotationalSpeed;
+            }
+
+            update(linearSpeed) { // The game loop now provides the linear speed
+                this.x += this.dx;
+                this.y += this.dy;
+                this.angle += this.rotationalSpeed;
+                
+                // Add wandering effect
+                let directionAngle = Math.atan2(this.dy, this.dx);
+                directionAngle += (Math.random() - 0.5) * 0.25;
+                
+                // Apply the new speed calculated in the game loop
+                this.dx = Math.cos(directionAngle) * linearSpeed;
+                this.dy = Math.sin(directionAngle) * linearSpeed;
+            }
+
+            draw() {
+                const startX = this.x - (this.length / 2) * Math.cos(this.angle);
+                const startY = this.y - (this.length / 2) * Math.sin(this.angle);
+                const endX = this.x + (this.length / 2) * Math.cos(this.angle);
+                const endY = this.y + (this.length / 2) * Math.sin(this.angle);
+                gameCtx.shadowColor = '#FF0000';
+                gameCtx.shadowBlur = 20;
+                gameCtx.strokeStyle = '#FF6666';
+                gameCtx.lineWidth = 6;
+                gameCtx.beginPath();
+                gameCtx.moveTo(startX, startY);
+                gameCtx.lineTo(endX, endY);
+                gameCtx.stroke();
+                gameCtx.shadowBlur = 0;
+            }
+        }
+
+        class Ball {
+            constructor(x, y, radius, color, velocity) {
+                this.x = x; this.y = y;
+                this.radius = radius;
+                this.color = color;
+                this.dx = velocity.dx; this.dy = velocity.dy;
+            }
+            update() {
+                this.x += this.dx; this.y += this.dy;
+            }
+            draw() {
+                gameCtx.shadowColor = this.color;
+                gameCtx.shadowBlur = 15;
+                gameCtx.fillStyle = this.color;
+                gameCtx.beginPath();
+                gameCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                gameCtx.fill();
+                gameCtx.shadowBlur = 0;
+            }
+        }
+        
+        // --- Utility Functions ---
+        function getRandomColor() {
+            return BALL_COLORS[Math.floor(Math.random() * BALL_COLORS.length)];
+        }
+        
+        // --- Collision Detection ---
+        function checkBoundaryCollision(ball) {
+            const distSq = (ball.x - circle.x)**2 + (ball.y - circle.y)**2;
+            const effectiveRadius = circle.radius - ball.radius;
+            if (distSq > effectiveRadius**2) {
+                const dist = Math.sqrt(distSq);
+                const normalX = (ball.x - circle.x) / dist;
+                const normalY = (ball.y - circle.y) / dist;
+                const dotProduct = ball.dx * normalX + ball.dy * normalY;
+                ball.dx -= 2 * dotProduct * normalX;
+                ball.dy -= 2 * dotProduct * normalY;
+                ball.x = circle.x + effectiveRadius * normalX;
+                ball.y = circle.y + effectiveRadius * normalY;
+                multiplyBall(ball, normalX, normalY);
+            }
+        }
+
+        function checkSwordCollision(ball, sword) {
+            const cx = sword.x - (sword.length / 2) * Math.cos(sword.angle);
+            const cy = sword.y - (sword.length / 2) * Math.sin(sword.angle);
+            const ex = sword.x + (sword.length / 2) * Math.cos(sword.angle);
+            const ey = sword.y + (sword.length / 2) * Math.sin(sword.angle);
+            const acx = ball.x - cx, acy = ball.y - cy;
+            const abx = ex - cx, aby = ey - cy;
+            const ab_squared = abx * abx + aby * aby;
+            if (ab_squared === 0) return false;
+            const t = (acx * abx + acy * aby) / ab_squared;
+            let closestX, closestY;
+            if (t < 0) { closestX = cx; closestY = cy; }
+            else if (t > 1) { closestX = ex; closestY = ey; }
+            else { closestX = cx + t * abx; closestY = cy + t * aby; }
+            const dist = Math.sqrt((ball.x - closestX)**2 + (ball.y - closestY)**2);
+            return dist < ball.radius;
+        }
+
+        function checkSwordBoundaryCollision(sword, circle) {
+            const dist = Math.sqrt((sword.x - circle.x)**2 + (sword.y - circle.y)**2);
+            if (dist > circle.radius - sword.length / 2) {
+                const normalX = (sword.x - circle.x) / dist;
+                const normalY = (sword.y - circle.y) / dist;
+                const dotProduct = sword.dx * normalX + sword.dy * normalY;
+                if (dotProduct > 0) {
+                    sword.dx -= 2 * dotProduct * normalX;
+                    sword.dy -= 2 * dotProduct * normalY;
+                }
+            }
+        }
+
+        // --- Game Logic Functions ---
+        function multiplyBall(parentBall, normalX, normalY) {
+            const speed = 3;
+            for (let i = 0; i < 2; i++) {
+                const inwardDx = -normalX;
+                const inwardDy = -normalY;
+                const randomSpread = (Math.random() - 0.5) * 1.5;
+                const perpDx = -normalY * randomSpread;
+                const perpDy = normalX * randomSpread;
+                let finalDx = inwardDx + perpDx;
+                let finalDy = inwardDy + perpDy;
+                const mag = Math.sqrt(finalDx * finalDx + finalDy * finalDy) || 1;
+                finalDx = (finalDx / mag) * speed;
+                finalDy = (finalDy / mag) * speed;
+                const newBall = new Ball(
+                    parentBall.x, parentBall.y, parentBall.radius,
+                    getRandomColor(), { dx: finalDx, dy: finalDy }
+                );
+                balls.push(newBall);
+            }
+        }
+
+        function updateGraph() {
+            const elapsedTime = (Date.now() - startTime) / 1000;
+            graphData.push({ time: elapsedTime, count: balls.length });
+            maxGraphCount = Math.max(maxGraphCount, balls.length);
+            maxGraphTime = Math.max(maxGraphTime, elapsedTime);
+            graphCtx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+            if (graphData.length < 2) return;
+            const padding = 30;
+            const graphWidth = graphCanvas.width - 2 * padding;
+            const graphHeight = graphCanvas.height - 2 * padding;
+            graphCtx.strokeStyle = '#444'; graphCtx.lineWidth = 1; graphCtx.beginPath();
+            graphCtx.moveTo(padding, padding); graphCtx.lineTo(padding, graphCanvas.height - padding);
+            graphCtx.lineTo(graphCanvas.width - padding, graphCanvas.height - padding); graphCtx.stroke();
+            graphCtx.fillStyle = '#888'; graphCtx.font = '10px Orbitron';
+            graphCtx.textAlign = 'center'; graphCtx.fillText('Time (s)', graphCanvas.width / 2, graphCanvas.height - 5);
+            graphCtx.save(); graphCtx.translate(10, graphCanvas.height / 2);
+            graphCtx.rotate(-Math.PI / 2); graphCtx.fillText('Balls', 0, 0); graphCtx.restore();
+            graphCtx.textAlign = 'right'; graphCtx.fillText(maxGraphCount.toFixed(0), padding - 5, padding + 5);
+            graphCtx.textAlign = 'center'; graphCtx.fillText(maxGraphTime.toFixed(1), graphCanvas.width - padding, graphCanvas.height - padding + 15);
+            graphCtx.strokeStyle = '#00FFFF'; graphCtx.lineWidth = 2; graphCtx.shadowColor = '#00FFFF';
+            graphCtx.shadowBlur = 10; graphCtx.beginPath();
+            graphData.forEach((d, i) => {
+                const x = padding + (d.time / maxGraphTime) * graphWidth;
+                const y = (graphCanvas.height - padding) - (d.count / maxGraphCount) * graphHeight;
+                if (i === 0) graphCtx.moveTo(x, y); else graphCtx.lineTo(x, y);
+            });
+            graphCtx.stroke(); graphCtx.shadowBlur = 0;
+        }
+
+        // --- Game Setup ---
+        function setCanvasSize() {
+            const size = Math.min(window.innerWidth * 0.9, window.innerHeight * 0.7, 500);
+            gameCanvas.width = size; gameCanvas.height = size;
+            const container = document.getElementById('game-container');
+            container.style.width = `${size}px`; container.style.height = `${size}px`;
+            const graphContainer = document.getElementById('graphCanvas');
+            const graphWidth = Math.min(window.innerWidth * 0.9, 450);
+            graphContainer.style.width = `${graphWidth}px`;
+            if (window.innerWidth < 1024) {
+                 graphContainer.style.height = '256px';
+                 graphCanvas.width = graphWidth; graphCanvas.height = 256;
+            } else {
+                 graphContainer.style.height = `${size}px`;
+                 graphCanvas.width = 320; graphCanvas.height = size;
+            }
+        }
+
+        function init() {
+            setCanvasSize();
+            const centerX = gameCanvas.width / 2;
+            const centerY = gameCanvas.height / 2;
+            const radius = gameCanvas.width / 2 - 10;
+            const lengthMultiplier = parseFloat(swordLengthSlider.value);
+            const swordLength = radius * lengthMultiplier;
+            circle = new Circle(centerX, centerY, radius);
+            sword = new Sword(
+                centerX, centerY, swordLength,
+                {dx: 1.0, dy: 1.0}, 0.05
+            );
+            balls = [];
+            const initialBall = new Ball(
+                centerX, centerY + radius / 2, 8,
+                getRandomColor(), {dx: 0, dy: -3}
+            );
+            balls.push(initialBall);
+            graphData = []; maxGraphCount = 1; maxGraphTime = 1;
+            gameActive = true; startTime = Date.now();
+            messageBox.classList.add('hidden');
+            restartButton.textContent = 'Restart Game';
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            gameLoop();
+        }
+
+        // --- Main Game Loop ---
+        function gameLoop() {
+            if (!gameActive) return;
+            gameCtx.clearRect(0, 0, gameCanvas.width, gameCanvas.height);
+            circle.draw();
+            
+            // --- DYNAMIC SWORD UPDATES ---
+            // Set rotational speed based on ball count
+            const baseRotationalSpeed = 0.05;
+            const rotationalSpeedFactor = 0.0005;
+            sword.rotationalSpeed = baseRotationalSpeed + (balls.length * rotationalSpeedFactor);
+            
+            // Set linear speed based on ball count
+            const baseLinearSpeed = 1.4;
+            const linearSpeedFactor = 0.005;
+            const currentLinearSpeed = baseLinearSpeed + (balls.length * linearSpeedFactor);
+
+            // Set length based on slider value (live update)
+            const lengthMultiplier = parseFloat(swordLengthSlider.value);
+            sword.length = circle.radius * lengthMultiplier;
+
+            // Update and draw the sword
+            sword.update(currentLinearSpeed);
+            checkSwordBoundaryCollision(sword, circle);
+            sword.draw();
+
+            // Update and draw balls
+            for (let i = balls.length - 1; i >= 0; i--) {
+                const ball = balls[i];
+                ball.update();
+                checkBoundaryCollision(ball);
+                if (checkSwordCollision(ball, sword)) {
+                    balls.splice(i, 1);
+                } else {
+                    ball.draw();
+                }
+            }
+            const elapsedTime = ((Date.now() - startTime) / 1000);
+            ballCountElement.textContent = `Balls: ${balls.length}`;
+            timerElement.textContent = `Time: ${elapsedTime.toFixed(1)}s`;
+            if (graphData.length === 0 || elapsedTime - graphData[graphData.length - 1].time > 0.5) {
+                updateGraph();
+            }
+            if (balls.length === 0) {
+                 endGame();
+            } else {
+                 animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+        
+        function endGame() {
+            gameActive = false;
+            cancelAnimationFrame(animationFrameId);
+            messageBox.textContent = 'GAME OVER';
+            messageBox.classList.remove('hidden');
+            restartButton.textContent = 'Play Again';
+        }
+
+        // --- Event Listeners ---
+        window.addEventListener('resize', () => {
+             if(gameActive) init();
+             else setCanvasSize();
+        });
+        restartButton.addEventListener('click', init);
+
+        // Initial setup on load
+        window.onload = () => {
+            setCanvasSize();
+            messageBox.textContent = 'Click Start Game!';
+            messageBox.classList.remove('hidden');
+        };
+
+    </script>
+</body>
+</html>
